@@ -8,6 +8,21 @@
 - [ ] Capítulo 5: Aguardando término do capítulo 4
 - [ ] Apêndices
 
+Scaphandre -> Monitorar por processo
+Likwid -> Monitorar processo específico
+PCM -> Monitoriar sistema como um todo / Mas consegue monitorar o processo específico usando API C++
+
+Processo de avaliação PCM:
+- [ ] Adaptar python para pegar o csv gerado pelo comando
+    - [ ] Marcar média antes de iniciar para subtrair depois
+    - [ ] Marcar o tempo de inicio do processo
+    - [ ] Executar o processo
+    - [ ] Marcar tempo de fim do processo
+    - [ ] Pegar das colunas que medem energia do sistema e somar o tempo em que ficou sendo medido o processo
+    - [ ] Subtrair do número de medições * média do estado "neutro"
+Explicação das colunas do csv PCM: https://www.intel.com/content/www/us/en/developer/articles/technical/intel-pcm-column-names-decoder-ring.html
+Quais as diferenças de medir diretamente em Joules (PCM) para medir em Watts (Scaphandre)
+Diferença também do que estamos medindo -> Energia do processador x energia do sistema
 
 ## Passo a passo:
 - [X] Iniciar o Scaphandre -- Shell Script

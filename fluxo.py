@@ -8,6 +8,8 @@ import time
 import matplotlib.pyplot as plt
 import random
 import json
+from datetime import datetime, timedelta
+import signal
 def Cria_csv():
     'Cria o arquivo para armazenar os resultados caso ele não exista, faz nada caso contrário'
     if not os.path.exists("resultados.csv"): 
@@ -33,42 +35,118 @@ def Cria_matriz_teste(tamanho = 2048):
     subprocess.run(["./gera", "m1", str(tamanho)])
     subprocess.run(["./gera", "m2" ,str(tamanho)])
 
-def coleta_consumo(pid_alvo,saida_scaph):
-    'Coleta a linha com as informações'
-    'Coleta o consumption'
-    padrao = rf'"pid"\s*:\s*{pid_alvo}.*?"consumption"\s*:\s*([0-9]+(?:\.[0-9]+)?)'
+def coleta_consumo(csv_path, tempo_inicio_execucao, tempo_execucao_segundos):
+    """
+    Calcula energia líquida do processo usando:
+    - colunas ('System','Date')
+    - colunas ('System','Time')
+    - colunas ('System','Proc Energy (Joules)')
+    """
 
-    'Transforma em float'
-    consumos = [float(x) for x in re.findall(padrao, saida_scaph)]
+    # ----------------------------
+    # 1) Ler CSV com duplo header
+    # ----------------------------
+    df = pd.read_csv(csv_path, header=[0, 1])
+    df = df.dropna(axis=1, how="all")
 
-    'Pegando a soma já em Joules'
-    resultado = sum(consumos)/1e6
-    return resultado
+    # ----------------------------
+    # 2) Criar coluna datetime
+    # ----------------------------
+    try:
+        data_col = df[("System", "Date")]
+        hora_col = df[("System", "Time")]
+    except KeyError:
+        raise ValueError("Colunas ('System','Date') ou ('System','Time') não encontradas.")
 
-def executa_programa(thread,versao): #ToDo
-    'Executa o programa e faz as medidas necessárias'
+    # Combina Date + Time
+    timestamps = pd.to_datetime(data_col + " " + hora_col, errors="coerce")
 
-    #Executando o scaphandre para tomar as medições
-    scaph = subprocess.Popen([
-        "sudo","scaphandre","json",
-        "-s","1"],
-        stdout=subprocess.PIPE, stderr = subprocess.DEVNULL,text=True)
-    
-    #Executando a multiplicação de matrizes
+    # ----------------------------
+    # 3) Coluna de energia
+    # ----------------------------
+    try:
+        energia = pd.to_numeric(
+            df[("System", "Proc Energy (Joules)")],
+            errors="coerce"
+        )
+    except KeyError:
+        raise ValueError("Coluna ('System','Proc Energy (Joules)') não encontrada.")
+
+    dados = pd.DataFrame({
+        "timestamp": timestamps,
+        "energia": energia
+    }).dropna()
+
+    # ----------------------------
+    # 4) Definir intervalo
+    # ----------------------------
+    tempo_fim = tempo_inicio_execucao + timedelta(seconds=tempo_execucao_segundos)
+
+    # ----------------------------
+    # 5) Média normal (antes do processo)
+    # ----------------------------
+    antes = dados[dados["timestamp"] < tempo_inicio_execucao]
+
+    if antes.empty:
+        raise ValueError("Não há medições antes do início do processo.")
+
+    media_normal = antes["energia"].mean()
+
+    # ----------------------------
+    # 6) Intervalo do processo
+    # ----------------------------
+    durante = dados[
+        (dados["timestamp"] >= tempo_inicio_execucao) &
+        (dados["timestamp"] <= tempo_fim)
+    ]
+
+    if durante.empty:
+        raise ValueError("Nenhuma medição encontrada no intervalo do processo.")
+
+    soma_intervalo = durante["energia"].sum()
+    n_medicoes = len(durante)
+
+    # ----------------------------
+    # 7) Energia líquida
+    # ----------------------------
+    energia_liquida = soma_intervalo - (media_normal * n_medicoes)
+
+    return energia_liquida
+
+def executa_programa(thread, versao):
+
+    csv_file = "execucao.csv"
+
+    # Remove CSV antigo
+    if os.path.exists(csv_file):
+        os.remove(csv_file)
+
+    # Inicia PCM
+    pcm = subprocess.Popen([
+        "sudo", "./pcm/build/bin/pcm",
+        "1",
+        f"-csv={csv_file}"
+    ])
+
+    # Espera baseline
+    time.sleep(60)
+    print("Iniciando programa de verdade")
+    tempo_inicio = datetime.now()
+
     proc = subprocess.Popen(
         ["./mult_paralelo", "m1", "m2", str(versao), str(thread)],
         stdout=subprocess.PIPE, text=True
     )
 
-    pid_proc = proc.pid
-    tempo = float(proc.communicate()[0].strip())
-    time.sleep(1.5)
-    scaph.kill()
+    tempo_execucao = float(proc.communicate()[0].strip())
+    print("Acabou o paralelo")
+    time.sleep(2)  # garante última medição
 
-    saida_scaph = scaph.stdout.read()
-    energia = coleta_consumo(pid_proc,saida_scaph)
-    
-    return tempo,energia
+    # Encerra o PCM corretamente
+    pcm.send_signal(signal.SIGINT)  # simula Ctrl+C
+    energia = coleta_consumo(csv_file, tempo_inicio, tempo_execucao)
+
+    return tempo_execucao, energia
 
 'Funções para intervalo de confiança, etc'
 def confidence(valores): #Calcula a confiança de um conjunto de dados
